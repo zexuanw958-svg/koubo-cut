@@ -13,7 +13,7 @@ cuts, adir, out = sys.argv[1:4]
 title = (
     sys.argv[4] if len(sys.argv) > 4 else os.path.splitext(os.path.basename(out))[0]
 )  # 默认用输出文件名,如「条次地图」
-clips = json.load(open(cuts))
+clips = json.load(open(cuts, encoding="utf-8-sig"))
 
 
 def fmt(t):
@@ -66,7 +66,7 @@ lines.append("")
 recent: list[str] = []
 for c in clips:
     n = c["name"]
-    segs = json.load(open(f"{adir}/{n}.segments.json"))
+    segs = json.load(open(f"{adir}/{n}.segments.json", encoding="utf-8-sig"))
     lines.append(f"## {n}(粗剪 {fmt(bounds[n][0])} – {fmt(bounds[n][1])})")
     lines.append("")
     if c.get("unconfirmed"):
@@ -95,5 +95,5 @@ for c in clips:
     lines.append("")
     lines.append(f"_{n}:{len(segs)} 条转写,其中 {repeats} 条疑似重录,{noise} 条噪声。_")
     lines.append("")
-open(out, "w").write("\n".join(lines) + "\n")
+open(out, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 print(f"written {out}")

@@ -29,9 +29,9 @@ d = os.path.dirname(os.path.abspath(seg_path))
 machine = os.path.join(d, "segments.machine.json")
 if not os.path.exists(machine):
     shutil.copy(seg_path, machine)
-segs = json.load(open(machine))
-bounds = json.load(open(bounds_path))
-E = json.load(open(edits_path, encoding="utf-8"))
+segs = json.load(open(machine, encoding="utf-8-sig"))
+bounds = json.load(open(bounds_path, encoding="utf-8-sig"))
+E = json.load(open(edits_path, encoding="utf-8-sig"))
 
 
 def sec(t):
@@ -120,6 +120,11 @@ for a_, b_ in zip(ordered, ordered[1:]):
 
 remap(segs, bounds, manual=True)
 t = segs[-1]["v3_out"]
-json.dump(segs, open(seg_path, "w"), ensure_ascii=False, indent=1)
-json.dump(applied, open(os.path.join(d, "edits_applied.json"), "w"), ensure_ascii=False, indent=1)
+json.dump(segs, open(seg_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+json.dump(
+    applied,
+    open(os.path.join(d, "edits_applied.json"), "w", encoding="utf-8"),
+    ensure_ascii=False,
+    indent=1,
+)
 print(f"修正表:套用 {len(applied)} 处 → {len(segs)} 段, 时长 {t:.1f}s ({t / 60:.1f}min)")

@@ -56,7 +56,7 @@ a = ap.parse_args()
 # ---------- 文本归一 ----------
 ALIAS = [(r"(?i)deep\s*seek", "DEEPSEEK"), (r"(?i)mac", "MAC")]
 if a.alias:
-    ALIAS = [(pat, rep_) for pat, rep_ in json.load(open(a.alias, encoding="utf-8"))] + ALIAS
+    ALIAS = [(pat, rep_) for pat, rep_ in json.load(open(a.alias, encoding="utf-8-sig"))] + ALIAS
 
 
 def norm(t):
@@ -70,8 +70,8 @@ def norm(t):
 FILLER = re.compile(r"(嗯|呃|啊|那个|这个)$")
 
 # ---------- 读转写 / VAD / 音频 ----------
-segs = json.load(open(a.asr))
-vad = json.load(open(a.vad))
+segs = json.load(open(a.asr, encoding="utf-8-sig"))
+vad = json.load(open(a.vad, encoding="utf-8-sig"))
 vfine = vad["fine"]
 with wave.open(a.wav, "rb") as wav:
     SR = wav.getframerate()
@@ -134,7 +134,7 @@ def vad_boundaries_in(t0, t1):
 
 
 # ---------- 口播稿:章节标题 + 全文 ----------
-md = open(a.script, encoding="utf-8").read() if a.script else ""
+md = open(a.script, encoding="utf-8-sig").read() if a.script else ""
 if md.startswith("---"):
     parts_ = md.split("---", 2)
     md = parts_[2] if len(parts_) == 3 else md
@@ -711,14 +711,18 @@ for r in runs:
     )
 
 # ---------- 映射回原片 ----------
-bounds = json.load(open(a.bounds))
+bounds = json.load(open(a.bounds, encoding="utf-8-sig"))
 if not segments:
     sys.exit("只有章节标题，没有可用正文。需要保留标题时加 --keep-titles。")
 remap(segments, bounds)
 
-json.dump(segments, open(f"{a.out}/segments.json", "w"), ensure_ascii=False, indent=1)
-json.dump(decisions, open(f"{a.out}/decisions.json", "w"), ensure_ascii=False, indent=1)
-json.dump(split_log, open(f"{a.out}/intra_splits.json", "w"), ensure_ascii=False, indent=1)
+json.dump(segments, open(f"{a.out}/segments.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+json.dump(
+    decisions, open(f"{a.out}/decisions.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1
+)
+json.dump(
+    split_log, open(f"{a.out}/intra_splits.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1
+)
 
 cnt: dict[str, int] = {}
 for d in decisions:

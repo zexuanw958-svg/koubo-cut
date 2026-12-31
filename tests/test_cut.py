@@ -2,13 +2,15 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
 import wave
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -16,6 +18,9 @@ import numpy as np
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import common  # noqa: E402
+import encoding  # noqa: E402
+import transcribe  # noqa: E402
 from build_cuts import keeps_for  # noqa: E402
 from common import files_in, new_workspace, rate_of, sources, timestamp  # noqa: E402
 from pop_scan import scan  # noqa: E402
@@ -93,6 +98,70 @@ class ScheduleTests(unittest.TestCase):
         self.assertTrue(result[1]["recovered"])
 
 
+class PlatformTests(unittest.TestCase):
+    def test_other_drive_in_report_uses_an_absolute_path(self):
+        video = PureWindowsPath("D:/口播/素材 1.mp4")
+        self.assertEqual(common.display_path(video, PureWindowsPath("C:/输出")), str(video))
+
+    def test_windows_uses_the_same_word_format_and_no_gpu(self):
+        word = SimpleNamespace(word="测试", start=0.15, end=0.58, probability=0.97)
+        segment = SimpleNamespace(text=" 测试 ", start=0.14, end=0.60, words=[word])
+        factory = SimpleNamespace()
+        calls = []
+
+        def create(model, **kwargs):
+            self.assertEqual(kwargs["device"], "cpu")
+            self.assertEqual(kwargs["compute_type"], "int8")
+
+            def recognize(samples, **options):
+                self.assertTrue(options["word_timestamps"])
+                self.assertEqual(options["language"], "zh")
+                self.assertFalse(options["vad_filter"])
+                calls.append(options["initial_prompt"])
+                return iter([segment]), None
+
+            return SimpleNamespace(transcribe=recognize)
+
+        factory.WhisperModel = create
+        transcribe.windows_model.cache_clear()
+        self.addCleanup(transcribe.windows_model.cache_clear)
+        with (
+            patch.dict(sys.modules, {"faster_whisper": factory}),
+            patch.object(transcribe, "WINDOWS", True),
+            patch.object(transcribe, "model_location", return_value="demo"),
+        ):
+            actual = transcribe.decode(np.zeros(16000), "专有名词")
+        self.assertEqual(calls, ["专有名词"])
+        self.assertEqual(
+            actual,
+            [
+                {
+                    "start": 0.14,
+                    "end": 0.60,
+                    "text": "测试",
+                    "words": [{"w": "测试", "s": 0.15, "e": 0.58, "p": 0.97}],
+                }
+            ],
+        )
+
+    def test_encoder_matches_the_target_system(self):
+        if sys.platform == "win32":
+            self.assertEqual(common.VIDEO_TAG, "avc1")
+            self.assertIn("libx264", encoding.VIDEO)
+            self.assertNotIn("-prio_speed", encoding.VIDEO)
+        elif sys.platform == "darwin":
+            self.assertEqual(common.VIDEO_TAG, "hvc1")
+            self.assertIn("hevc_videotoolbox", encoding.VIDEO)
+
+    def test_explicit_local_model_requires_a_complete_directory(self):
+        with TemporaryDirectory() as path, patch.dict(os.environ, {"KOUBO_WHISPER_MODEL": path}):
+            with self.assertRaises(SystemExit):
+                common.model_location()
+            for part in ["config.json", "tokenizer.json", "model.bin", "weights.safetensors"]:
+                (Path(path) / part).touch()
+            self.assertEqual(Path(common.model_location()), Path(path).resolve())
+
+
 class FileTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory(prefix="koubo sample's ")
@@ -108,14 +177,66 @@ class FileTests(unittest.TestCase):
             [sys.executable, str(SCRIPTS / script), *map(str, args)],
             cwd=self.root,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=30,
             env=dict(
-                os.environ, HOME=str(self.home), RESOLVE_DEBUG_LOG=str(self.root / "ResolveDebug.txt")
+                os.environ,
+                PYTHONUTF8="1",
+                HOME=str(self.home),
+                RESOLVE_DEBUG_LOG=str(self.root / "ResolveDebug.txt"),
             ),
         )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "本机没有 FFmpeg")
+    def test_ffmpeg_accepts_hundreds_of_disjoint_ranges(self):
+        intervals = [(i * 4, i * 4 + 2) for i in range(300)]
+        expr = encoding.select_frames(intervals)
+        graph = f"[0:v]select='{expr}',setpts=N/FRAME_RATE/TB[v]"
+        with patch.object(encoding, "WINDOWS", True):
+            args = encoding.filter_graph(graph, self.root, 0)
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=size=32x32:rate=60:duration=20",
+                *args,
+                "-map",
+                "[v]",
+                "-progress",
+                "pipe:1",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=45,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr[:160])
+        self.assertIn("frame=600", proc.stdout.splitlines())
+
+    def test_long_cut_list_is_read_from_file_instead_of_command_line(self):
+        graph = ";".join(f"[s{i}]atrim=start={i}:end={i + 1}[t{i}]" for i in range(1500))
+        self.assertGreater(len(graph), 32767)
+        with patch.object(encoding, "WINDOWS", True):
+            flag, value = encoding.filter_graph(graph, self.root, 0)
+        self.assertEqual(flag, "-/filter_complex")
+        self.assertEqual(Path(value).read_text(encoding="utf-8"), graph)
+
+    def test_review_filenames_are_checked_before_transcription(self):
+        with patch.object(common, "WINDOWS", True):
+            common.check_review_name("口播第 1 期-复审")
+            for name in ("第1期|复审", "a<b", "a:b", "a?b", "a*", 'a"b', "a/b", "复" * 260):
+                with self.assertRaisesRegex(SystemExit, "review-name"):
+                    common.check_review_name(name)
 
     def test_filename_case_hidden_and_duplicate_stems(self):
         for name in ["02.MP4", "01's 片.mov", ".trash.mp4", "notes.md"]:
@@ -212,6 +333,23 @@ class FileTests(unittest.TestCase):
         self.assertEqual("".join(s["text"] for s in result), "打开窗户以后可以看见远处那棵小树")
         self.assertLess(result[0]["in"], 1)
         self.assertGreater(result[-1]["in"], 4)
+
+    def test_windows_bom_in_script_aliases_and_edits(self):
+        (self.root / "脚本.md").write_text(
+            "## 相机基本设置\r\n保留这个例子用来讲解", encoding="utf-8-sig"
+        )
+        (self.root / "词表.json").write_text('[["相鸡","相机"]]', encoding="utf-8-sig")
+        self.pick(
+            ["相鸡基本设置", "保留这个例子用来讲解"], "--script", "脚本.md", "--alias", "词表.json"
+        )
+        self.assertEqual(
+            [s["text"] for s in read(self.root / "segments.json")], ["保留这个例子用来讲解"]
+        )
+        (self.root / "修正表.json").write_text(
+            '{"ops":[{"op":"set","at":5,"in":4.2,"why":"多留一些气口"}]}', encoding="utf-8-sig"
+        )
+        self.cli("apply_edits.py", "segments.json", "bounds.json", "修正表.json")
+        self.assertEqual(read(self.root / "segments.json")[0]["edit"], "多留一些气口")
 
     def test_titles_can_be_kept(self):
         (self.root / "script.md").write_text(
@@ -371,6 +509,8 @@ class FileTests(unittest.TestCase):
             size = e["e"] - e["s"]
             rows.append(f"{i}\t{e['color']}\t{source}\t{e['s']}\t0\t{size}\t{at}\t{at + size}")
             at += size
+        if sys.platform == "win32":
+            rows = [r.replace(str(source), str(source).upper().replace(chr(92), "/")) for r in rows]
         self.assertIn("Pink", [e["color"] for e in plan["entries"]])
         (review / "readback.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
         self.cli("resolve_review.py", "readback", "--work", ".")

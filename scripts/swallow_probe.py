@@ -13,12 +13,12 @@ import json
 import re
 import wave
 
-import mlx_whisper
 import numpy as np
 import torch
 from silero_vad import get_speech_timestamps, load_silero_vad
 
-from common import MODEL, PROMPT
+from common import PROMPT
+from transcribe import decode
 
 ap = argparse.ArgumentParser()
 ap.add_argument("asr")
@@ -53,31 +53,12 @@ def transcribe(t0, t1):
     if t1 - t0 < 0.25:
         return []
     clip = pcm[int(t0 * SR) : int(t1 * SR)]
-    r = mlx_whisper.transcribe(
-        clip,
-        path_or_hf_repo=MODEL,
-        language="zh",
-        task="transcribe",
-        word_timestamps=True,
-        initial_prompt=a.prompt,
-        condition_on_previous_text=False,
-        verbose=None,
-        temperature=0.0,
-    )  # 只用贪心解码:回退到随机采样会让同一段每次转得不一样
-    out = []
-    for s in r["segments"]:
-        for w in s.get("words", []):
-            if w["start"] is None or w["end"] is None:
-                continue
-            out.append(
-                {
-                    "w": w["word"],
-                    "s": round(t0 + w["start"], 3),
-                    "e": round(t0 + w["end"], 3),
-                    "p": w.get("probability"),
-                }
-            )
-    return out
+    return [
+        dict(w, s=round(t0 + w["s"], 3), e=round(t0 + w["e"], 3))
+        for seg in decode(clip, a.prompt)
+        for w in seg["words"]
+        if w["s"] is not None and w["e"] is not None
+    ]
 
 
 def micro_gaps(t0, t1):
@@ -158,7 +139,7 @@ def judge(n0, p1, p2, old_dur):
     return ("露出重说" if len(c1) + len(c2) >= len(c0) + 2 else "修正时间"), ""
 
 
-segs = json.load(open(a.asr))
+segs = json.load(open(a.asr, encoding="utf-8-sig"))
 flags = []
 out_segs = []
 for sg in segs:
@@ -251,7 +232,7 @@ for sg in segs:
     out_segs.extend(work)
 for s in out_segs:
     s.pop("_probed", None)
-json.dump(out_segs, open(a.out_asr, "w"), ensure_ascii=False, indent=0)
-json.dump(flags, open(a.out_flags, "w"), ensure_ascii=False, indent=1)
+json.dump(out_segs, open(a.out_asr, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
+json.dump(flags, open(a.out_flags, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 n_fix = sum(1 for f in flags if f["outcome"] != "只标记")
 print(f"拉长词 {len(flags)} 处:重转改好 {n_fix} 处,只标记 {len(flags) - n_fix} 处 → {a.out_asr}")

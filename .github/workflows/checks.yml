@@ -9,8 +9,14 @@ permissions:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,6 +25,16 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install numpy==2.3.5 mypy==2.5.0 ruff==0.17.8
+      - name: Install Windows dependencies and load local VAD
+        if: runner.os == 'Windows'
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ffmpeg -version
+          python -m pip install -r requirements.txt
+          python -c "from faster_whisper import WhisperModel; from silero_vad import load_silero_vad; load_silero_vad()"
       - run: ruff check scripts tests
       - run: mypy
       - run: python -m unittest discover -s tests -v

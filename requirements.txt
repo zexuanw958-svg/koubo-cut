@@ -1,6 +1,7 @@
-# Apple Silicon · Python 3.12
-mlx-whisper==0.4.3
+# Python 3.12 · Apple Silicon / Windows x64
+mlx-whisper==0.4.3 ; sys_platform == "darwin" and platform_machine == "arm64"
+numba==0.64.0 ; sys_platform == "darwin" and platform_machine == "arm64"
+faster-whisper==1.2.1 ; sys_platform == "win32"
 silero-vad==6.3
 numpy==2.3.5
-numba==0.64.0
 torch==2.9.1

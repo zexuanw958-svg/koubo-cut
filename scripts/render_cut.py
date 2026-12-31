@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from common import load_json, new_workspace, run_ffmpeg, sources
-from encoding import VIDEO, check, join
+from encoding import VIDEO, check, filter_graph, join, select_frames
 from timeline import frame_index
 
 cuts, src, work, output = map(Path, sys.argv[1:5])
@@ -20,7 +20,7 @@ for i, clip in enumerate(load_json(cuts)):
     k = len(intervals)
     if n <= 0 or any(e <= s for s, e in intervals):
         raise SystemExit(f"{clip['name']} 存在空区间。")
-    sel = "+".join(f"gte(n,{s})*lt(n,{e})" for s, e in intervals)
+    sel = select_frames(intervals)
     fc = [f"[0:v:0]select='{sel}',setpts=N/FRAME_RATE/TB[v]"]
     fc.append(
         f"[0:a:0]asetpts=PTS-STARTPTS,apad=pad_dur=0.15,asplit={k}"
@@ -33,8 +33,7 @@ for i, clip in enumerate(load_json(cuts)):
     run_ffmpeg(
         "-i",
         media.files[clip["name"]],
-        "-filter_complex",
-        ";".join(fc),
+        *filter_graph(";".join(fc), work, i),
         "-map",
         "[v]",
         "-map",

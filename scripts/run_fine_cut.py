@@ -3,13 +3,14 @@
 
 import argparse
 import math
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from common import (
     PROMPT,
     audio16,
+    check_review_name,
+    display_path,
     load_json,
     new_workspace,
     probe,
@@ -55,8 +56,10 @@ def main() -> None:
         or not all(math.isfinite(v) and v >= 0 for v in (a.pre, a.post, a.long_gap))
     ):
         ap.error("请检查并行数、相似度和停顿参数。")
-    require_tools()
     src, work, rough = a.src.resolve(), a.work.resolve(), a.rough.resolve()
+    name = a.review_name or work.name
+    check_review_name(name)
+    require_tools()
     bounds = (a.bounds or rough.with_name("clip_bounds.json")).resolve()
     for file in (rough, bounds, a.script, a.alias, a.edits):
         if file is not None and not file.is_file():
@@ -83,9 +86,6 @@ def main() -> None:
         ".md",
     ):
         ap.error("请分别使用 .mp4、.srt 和 .md 输出文件。")
-    name = a.review_name or work.name
-    if not name.strip() or any(c in name for c in "/\\\r\n\t"):
-        ap.error("达芬奇审阅名称请用普通文件名。")
     new_workspace(src, work, [video, subtitles, report])
     save_json(
         work / "settings.json",
@@ -165,9 +165,9 @@ def main() -> None:
             "--title",
             a.title,
             "--video",
-            os.path.relpath(video, report.parent),
+            display_path(video, report.parent),
             "--srt",
-            os.path.relpath(subtitles, report.parent),
+            display_path(subtitles, report.parent),
             "--v2-dur",
             duration,
             "--review-name",

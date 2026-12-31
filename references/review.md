@@ -40,9 +40,7 @@
 `in` 和 `out` 可以分别修改，单位也可以是秒数。不要安排重叠、越界或短于一帧的区间。`sort_by_time` 会按录制顺序重排，有意调整段落顺序时不要打开。
 
 ```bash
-uv run --no-project --python 3.12 --with-requirements requirements.txt \
-  python scripts/run_fine_cut.py --src "$SRC" --rough "$OUT/rough/rough.mp4" \
-  --work "$OUT/fine-v2" --edits "$OUT/edits.json"
+uv run --no-project --python 3.12 --with-requirements requirements.txt python -X utf8 scripts/run_fine_cut.py --src "$SRC" --rough "$OUT/rough/rough.mp4" --work "$OUT/fine-v2" --edits "$OUT/edits.json"
 ```
 
-保留初次挑条时的提示词、稿件与别名等参数。原始方案记录在 `segments.machine.json`，本次应用的调整记录在 `edits_applied.json`。复核补回的原声以及它前后的接缝。
+上面的命令也可在 PowerShell 中运行。用 UTF-8 保存稿件、词表和修正表，支持带 BOM 的 UTF-8 文件。保留初次挑条时的提示词、稿件与别名等参数。原始方案记录在 `segments.machine.json`，本次应用的调整记录在 `edits_applied.json`。复核补回的原声以及它前后的接缝。

@@ -25,3 +25,5 @@ raw/
 out/
 rough/
 fine/
+wheels/
+*.whl

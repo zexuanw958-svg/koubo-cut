@@ -43,12 +43,10 @@ def main() -> None:
         temp = Path(tmp)
         waves = temp / "wav"
         waves.mkdir()
-        files = []
         for name, path in media.files.items():
             wav = waves / f"{name}.wav"
             audio16(path, wav)
-            files.append(wav)
-        step("vad.py", vad, *files)
+        step("vad.py", vad, waves)
         step("vad_to_clips.py", vad, src, work / "clips.json")
         step(
             "build_cuts.py",

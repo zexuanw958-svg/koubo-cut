@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import platform
 import shutil
 import subprocess
@@ -14,14 +15,58 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-MODEL = "mlx-community/whisper-large-v3-turbo"
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    # Windows 的重定向输出可能仍使用传统代码页，统一用 UTF-8 传递中文报告与错误。
+    for _stream in (sys.stdout, sys.stderr):
+        if _stream is not None and not _stream.isatty() and hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+VIDEO_ENCODER = "libx264" if WINDOWS else "hevc_videotoolbox"
+VIDEO_TAG = "avc1" if WINDOWS else "hvc1"
+MODEL = (
+    "mobiuslabsgmbh/faster-whisper-large-v3-turbo" if WINDOWS else "mlx-community/whisper-large-v3-turbo"
+)
 PROMPT = "以下是普通话口播，简体中文。"
+
+
+def model_location() -> str:
+    """可选的离线模型目录。未指定时由对应后端下载或复用缓存。"""
+    override = os.environ.get("KOUBO_WHISPER_MODEL")
+    if not override:
+        return MODEL
+    path = Path(override).expanduser().resolve()
+    files = (
+        ("config.json", "model.bin", "tokenizer.json")
+        if WINDOWS
+        else ("config.json", "weights.safetensors")
+    )
+    if not all((path / item).is_file() for item in files):
+        raise SystemExit(f"KOUBO_WHISPER_MODEL 需指向本平台完整模型目录，请检查 {path}。")
+    return str(path)
+
+
+def check_review_name(name: str) -> None:
+    # 两个 Lua 文件的后缀直接采用审阅名称，避免转写完成后才报文件名错误。
+    forbidden = "/\\" + ('<>:"|?*' if WINDOWS else "")
+    if not name.strip() or any(ord(c) < 32 or c in forbidden for c in name):
+        raise SystemExit("审阅名含文件名禁用字符，请用 --review-name 指定普通名称，如 口播复审。")
+    filename = f"精剪染色-{name}.lua"
+    units = len(filename.encode("utf-16-le")) // 2 if WINDOWS else len(filename.encode("utf-8"))
+    if units > 255:
+        raise SystemExit("审阅文件名过长，请用 --review-name 指定较短的名字。")
+
+
+def display_path(file: Path, directory: Path) -> str:
+    """报告和导出文件在不同 Windows 盘符时没有相对路径。"""
+    if file.drive.casefold() != directory.drive.casefold():
+        return str(file)
+    return os.path.relpath(file, directory)
 
 
 def step(script: str, *args: object) -> None:
     print(f"\n· {script}", flush=True)
     try:
-        subprocess.run([sys.executable, str(HERE / script), *map(str, args)], check=True)
+        subprocess.run([sys.executable, "-X", "utf8", str(HERE / script), *map(str, args)], check=True)
     except subprocess.CalledProcessError as exc:
         raise SystemExit(f"{script} 没有完成，请检查上方提示。已生成的文件保留在工作目录。") from exc
 
@@ -50,7 +95,7 @@ def audio16(source: Path, target: Path) -> None:
 
 
 def load_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def save_json(path: Path, obj: Any) -> None:
@@ -165,14 +210,21 @@ def sources(directory: Path) -> Sources:
 
 
 def require_tools() -> None:
-    if sys.platform != "darwin" or platform.machine() != "arm64":
-        raise SystemExit("完整剪辑需 Apple 芯片的 Mac 和原生 arm64 Python。")
+    arch = platform.machine().lower()
+    if not (
+        (sys.platform == "darwin" and arch == "arm64")
+        or (WINDOWS and arch in {"amd64", "x86_64"} and sys.maxsize > 2**32)
+    ):
+        raise SystemExit("请使用 Apple 芯片 Mac 或 Windows x64，对应原生 64 位 Python 3.12。")
+    model_location()
     for program in ("ffmpeg", "ffprobe"):
         if not shutil.which(program):
             raise SystemExit(f"未找到 {program}。请安装 FFmpeg 并确认它可从终端启动。")
-    encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"], text=True)
-    if "hevc_videotoolbox" not in encoders:
-        raise SystemExit("当前 FFmpeg 未提供 hevc_videotoolbox 编码器。")
+    encoders = subprocess.check_output(
+        ["ffmpeg", "-hide_banner", "-encoders"], encoding="utf-8", errors="replace"
+    )
+    if VIDEO_ENCODER not in encoders.split():
+        raise SystemExit(f"当前 FFmpeg 未提供 {VIDEO_ENCODER} 编码器。请安装带此编码器的 FFmpeg。")
 
 
 def new_workspace(src: Path, work: Path, targets: list[Path]) -> None:

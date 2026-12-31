@@ -23,8 +23,8 @@ ap.add_argument(
     "--review-name", default=None, help="达芬奇染色审阅脚本的名字后缀(resolve_review.py build --name)"
 )
 a = ap.parse_args()
-segs = json.load(open(a.segments))
-dec = json.load(open(a.decisions))
+segs = json.load(open(a.segments, encoding="utf-8-sig"))
+dec = json.load(open(a.decisions, encoding="utf-8-sig"))
 _ep = os.path.join(os.path.dirname(os.path.abspath(a.segments)), "edits_applied.json")
 edits = (
     json.load(open(_ep, encoding="utf-8"))

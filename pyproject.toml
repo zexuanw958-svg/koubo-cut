@@ -14,6 +14,6 @@ mypy_path = "scripts"
 files = ["scripts"]
 
 [[tool.mypy.overrides]]
-module = ["mlx_whisper", "silero_vad", "torch"]
+module = ["mlx_whisper", "faster_whisper", "silero_vad", "torch"]
 ignore_missing_imports = true
 follow_imports = "skip"

@@ -14,13 +14,20 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from common import files_in, new_workspace, sources
+from common import WINDOWS, check_review_name, files_in, new_workspace, sources
 from timeline import frame_index, split_src
 
 DELETE_COLORS = ("Pink", "Tan")
-RESOLVE_LOG = os.environ.get("RESOLVE_DEBUG_LOG") or os.path.expanduser(
-    "~/Library/Application Support/Blackmagic Design/DaVinci Resolve/logs/ResolveDebug.txt"
-)
+if WINDOWS:
+    support = (
+        Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        / "Blackmagic Design"
+        / "DaVinci Resolve"
+        / "Support"
+    )
+else:
+    support = Path.home() / "Library" / "Application Support" / "Blackmagic Design" / "DaVinci Resolve"
+RESOLVE_LOG = os.environ.get("RESOLVE_DEBUG_LOG") or str(support / "logs" / "ResolveDebug.txt")
 TAG = "〔精剪审阅〕"
 
 
@@ -87,8 +94,7 @@ def recent_log(name: str, kinds: set[str]) -> dict[str, list[str]]:
 
 # ---------------------------------------------------------------- build
 def build(a):
-    if not a.name.strip() or any(x in a.name for x in ("/", chr(92), chr(9), chr(10), chr(13))):
-        sys.exit("审阅名称请用普通文件名。")
+    check_review_name(a.name)
     W = a.work
     out_dir = os.path.join(W, "达芬奇审阅")
     new_workspace(Path(a.src), Path(out_dir), [])
@@ -97,7 +103,7 @@ def build(a):
     asr = load(os.path.join(W, "asr_words.repaired.json")) or load(os.path.join(W, "asr_words.json"), [])
     vad = (load(os.path.join(W, "vad_fine.json"), {}) or {}).get("fine", [])
     flags = load(os.path.join(W, "swallow_flags.json"), [])
-    bounds = json.load(open(a.bounds))
+    bounds = json.load(open(a.bounds, encoding="utf-8-sig"))
     if not segs:
         sys.exit(f"{W} 里没有 segments.json,先跑 run_fine_cut.py(可加 --skip-render)")
     FPS = float(sources(Path(a.src)).rate) if a.fps is None else a.fps
@@ -216,7 +222,12 @@ def build(a):
     paths = {c: str(files[c].resolve()) for c in clips}
 
     plan = {"name": a.name, "fps": FPS, "paths": paths, "pieces": pieces, "entries": entries}
-    json.dump(plan, open(os.path.join(out_dir, "review_plan.json"), "w"), ensure_ascii=False, indent=1)
+    json.dump(
+        plan,
+        open(os.path.join(out_dir, "review_plan.json"), "w", encoding="utf-8"),
+        ensure_ascii=False,
+        indent=1,
+    )
 
     readback_path = os.path.abspath(os.path.join(out_dir, "readback.tsv"))
     log_path = os.path.abspath(os.path.join(out_dir, "build.log"))
@@ -232,6 +243,7 @@ def build(a):
     L.append(f"local TIMELINE = {lua_str('精剪染色-' + a.name)}")
     L.append(f'local FPS = "{fps_str}"')
     L.append(f"local LOG = {lua_str(log_path)}")
+    L.append("local WINDOWS = " + ("true" if WINDOWS else "false"))
     L.append("local PATHS = {")
     for c in clips:
         L.append(f"  [ {lua_str(c)} ] = {lua_str(paths[c])},")
@@ -296,19 +308,23 @@ local names = {}
 for i = 1, project:GetTimelineCount() do local t = project:GetTimelineByIndex(i); if t then names[t:GetName()] = true end end
 local base = TIMELINE; local k = 1
 while names[TIMELINE] do k = k + 1; TIMELINE = base .. "-" .. k end
--- 达芬奇返回的列表里除了对象还夹着数字(),遍历时只认对象
+-- 达芬奇返回的列表里除了对象还可能有数字,遍历时只认对象
 local function objs(t) local r = {} for _, x in pairs(t or {}) do if type(x) ~= "number" then r[#r + 1] = x end end return r end
+local function pathKey(s)
+  if not WINDOWS or not s then return s end
+  return string.lower((string.gsub(s, "\\", "/")))
+end
 local byPath = {}
 local root = mp:GetRootFolder()
-for _, it in ipairs(objs(root and root:GetClipList())) do byPath[it:GetClipProperty("File Path")] = it end
+for _, it in ipairs(objs(root and root:GetClipList())) do byPath[pathKey(it:GetClipProperty("File Path"))] = it end
 local plist = {}
-for c, p in pairs(PATHS) do if not byPath[p] then plist[#plist + 1] = p end end
+for c, p in pairs(PATHS) do if not byPath[pathKey(p)] then plist[#plist + 1] = p end end
 if #plist > 0 then
-  for _, it in ipairs(objs(mp:ImportMedia(plist))) do byPath[it:GetClipProperty("File Path")] = it end
+  for _, it in ipairs(objs(mp:ImportMedia(plist))) do byPath[pathKey(it:GetClipProperty("File Path"))] = it end
 end
 local byClip = {}
 for c, p in pairs(PATHS) do
-  byClip[c] = byPath[p]
+  byClip[c] = byPath[pathKey(p)]
   if not byClip[c] then log("导入失败:%s", p); return end
 end
 local function make(adj, name)
@@ -424,7 +440,7 @@ def readback(a):
     d = os.path.join(W, "达芬奇审阅")
     plan = json.load(open(os.path.join(d, "review_plan.json"), encoding="utf-8"))
     FPS = plan["fps"]
-    name_of = {v: k for k, v in plan["paths"].items()}
+    name_of = {os.path.normcase(os.path.realpath(v)): k for k, v in plan["paths"].items()}
     tsv = os.path.join(d, "readback.tsv")
     run = recent_log(plan["name"], {"RB", "RBEND", "RBLOG"})
     if run:
@@ -433,7 +449,7 @@ def readback(a):
             detail = run.get("RBLOG", ["缺少片段结束标记"])[-1]
             sys.exit(f"最近一次读回不完整。{detail}。请确认时间线并重新运行精剪读回。")
     elif os.path.isfile(tsv):
-        got = Path(tsv).read_text(encoding="utf-8").splitlines()
+        got = Path(tsv).read_text(encoding="utf-8-sig").splitlines()
     else:
         errs = resolve_log_errors(plan["name"], "精剪读回")
         sys.exit(errs[-1] if errs else f"请在达芬奇中运行「精剪读回-{plan['name']}」。")
@@ -444,7 +460,7 @@ def readback(a):
         if len(line.split("\t")) != 8:
             sys.exit("读回记录不完整，请重新读回。")
         idx, color, path, lo, ss, dur, st, en = line.split("\t")
-        clip = name_of.get(os.path.realpath(path))
+        clip = name_of.get(os.path.normcase(os.path.realpath(path)))
         if clip is None:
             sys.exit("审阅时间线含计划以外的素材，请检查项目和素材路径。")
         rows.append(
