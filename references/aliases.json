@@ -1,0 +1,4 @@
+[
+  ["(?i)open\\s*ai", "OpenAI"],
+  ["(?i)whis\\s*per", "Whisper"]
+]

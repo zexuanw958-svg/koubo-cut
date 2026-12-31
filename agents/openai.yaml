@@ -1,0 +1,4 @@
+interface:
+  display_name: "口播粗剪与精剪"
+  short_description: "在本机剪掉口播长停顿、挑选重录，生成可复听的切点记录和定位字幕"
+  default_prompt: "用 $koubo-cut 粗剪我的口播原片，保留全部重录，再给我一份精剪挑条方案。"
